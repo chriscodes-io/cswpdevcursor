@@ -260,13 +260,13 @@ async def get_clients(skip: int = 0, limit: int = 1000, current_user: dict = Dep
     skip, limit = _normalize_pagination(skip, limit)
 
     if _use_agiled_crm() and agiled_client.is_configured():
-        page = (skip // limit) + 1
         try:
-            result = await agiled_client.list_contacts(page=page, per_page=limit)
+            contacts = await agiled_client.collect_pages(
+                agiled_client.list_contacts, skip=skip, limit=limit
+            )
         except AgiledError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
-        contacts = result.get("data") or []
         clients = []
         for contact in contacts:
             mapped = contact_to_client(contact)
@@ -403,13 +403,12 @@ async def get_projects(client_id: Optional[str] = None, skip: int = 0, limit: in
     skip, limit = _normalize_pagination(skip, limit)
 
     if _use_agiled_crm() and agiled_client.is_configured():
-        page = (skip // limit) + 1
         try:
-            result = await agiled_client.list_projects(page=page, per_page=limit)
+            agiled_projects = await agiled_client.collect_pages(
+                agiled_client.list_projects, skip=skip, limit=limit
+            )
         except AgiledError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-
-        agiled_projects = result.get("data") or []
         project_ids = [str(project.get("id")) for project in agiled_projects if project.get("id")]
         meta_map = await project_meta.get_meta_map(project_ids)
 
@@ -638,13 +637,14 @@ async def get_dashboard_stats(current_user: dict = Depends(get_current_user)):
         if _use_agiled_crm() and agiled_client.is_configured():
             try:
                 contacts = await agiled_client.list_contacts(page=1, per_page=1)
-                projects = await agiled_client.list_projects(page=1, per_page=100)
+                agiled_projects = await agiled_client.collect_pages(
+                    agiled_client.list_projects, skip=0, limit=1000
+                )
             except AgiledError:
                 contacts = {"meta": {"total": 0}}
-                projects = {"data": []}
+                agiled_projects = []
 
             total_clients = int((contacts.get("meta") or {}).get("total") or 0)
-            agiled_projects = projects.get("data") or []
             active_projects = sum(
                 1
                 for project in agiled_projects

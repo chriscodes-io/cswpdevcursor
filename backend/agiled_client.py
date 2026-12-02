@@ -88,6 +88,11 @@ async def get_me() -> dict[str, Any]:
     return await _request("GET", "/me")
 
 
+# Agiled clamps per_page to 1..100 and silently shrinks larger values.
+# Callers that want more than one page must follow meta.last_page.
+AGILED_MAX_PAGE_SIZE = 100
+
+
 async def list_contacts(
     page: int = 1, per_page: int = 100, **query: Any
 ) -> dict[str, Any]:
@@ -128,6 +133,53 @@ async def update_project(project_id: str, body: dict[str, Any]) -> dict[str, Any
 
 async def delete_project(project_id: str) -> dict[str, Any]:
     return await _request("DELETE", f"/projects/{project_id}")
+
+
+async def collect_pages(
+    list_fn,
+    *,
+    skip: int = 0,
+    limit: int = 1000,
+    max_pages: int = 100,
+) -> list[Any]:
+    """Read an Agiled list endpoint across pages.
+
+    Agiled clamps ``per_page`` to 100. A single request for a larger page
+    returns only the first page, so callers must walk ``meta.last_page``.
+    """
+    if limit <= 0:
+        return []
+
+    skip = max(skip, 0)
+    target = skip + limit
+    collected: list[Any] = []
+    page = 1
+
+    while len(collected) < target and page <= max_pages:
+        result = await list_fn(page=page, per_page=AGILED_MAX_PAGE_SIZE)
+        if not isinstance(result, dict):
+            break
+
+        batch = result.get("data") or []
+        if not isinstance(batch, list) or not batch:
+            break
+
+        collected.extend(batch)
+
+        meta = result.get("meta") or {}
+        last_raw = meta.get("last_page")
+        try:
+            last_page = int(last_raw) if last_raw is not None else None
+        except (TypeError, ValueError):
+            last_page = None
+
+        if last_page is not None and page >= last_page:
+            break
+        if last_page is None and len(batch) < AGILED_MAX_PAGE_SIZE:
+            break
+        page += 1
+
+    return collected[skip : skip + limit]
 
 
 _APP_TO_AGILED_STATUS = {
